@@ -2,6 +2,7 @@
 import os
 import re
 import base64
+from datetime import datetime
 from io import BytesIO
 
 import streamlit as st
@@ -84,7 +85,6 @@ def parse_uploaded_file(file_bytes: bytes, filename: str) -> str:
 
 
 def compute_jd_overlap(cover_letter: str, job_desc: str) -> tuple[int, int]:
-    """Simple keyword-alignment check for analytical transparency."""
     if not job_desc.strip():
         return (0, 0)
     stopwords = {
@@ -99,8 +99,7 @@ def compute_jd_overlap(cover_letter: str, job_desc: str) -> tuple[int, int]:
     cl_words = set(re.findall(r"[a-zA-Z]{4,}", cover_letter.lower()))
     if not jd_words:
         return (0, 0)
-    matched = len(jd_words & cl_words)
-    return (matched, len(jd_words))
+    return (len(jd_words & cl_words), len(jd_words))
 
 
 def build_docx(title: str, content: str) -> BytesIO:
@@ -207,21 +206,33 @@ if st.button("Generate cover letter ✨", key="generate_btn"):
             job_title.strip(),
             " ".join(desc_words[:350]),
             " ".join(resume_words[:600]),
+            current_date=datetime.now().strftime("%B %d, %Y"),
         )
 
         with st.spinner("Generating your cover letter…"):
             result = query_llama3(prompt)
 
-        if result["ok"]:
-            st.session_state.cover_letter = result["content"]
-            st.session_state.generated_title = job_title.strip()
-            st.session_state.provider_used = result["provider"]
-            st.session_state.is_demo_output = result["is_demo"]
-            if result["is_demo"]:
-                st.warning("Showing Demo Mode output because live inference credits are currently unavailable.")
+        if isinstance(result, dict):
+            if result.get("ok"):
+                st.session_state.cover_letter = (result.get("content") or "").strip()
+                st.session_state.generated_title = job_title.strip()
+                st.session_state.provider_used = result.get("provider") or "Live"
+                st.session_state.is_demo_output = bool(result.get("is_demo"))
+                if st.session_state.is_demo_output:
+                    st.warning("Showing Demo Mode output because live inference credits are currently unavailable.")
+            else:
+                st.session_state.cover_letter = ""
+                st.error(f"Generation failed: {result.get('error', 'Unknown error')}")
         else:
-            st.session_state.cover_letter = ""
-            st.error(f"Generation failed: {result['error']}")
+            raw_text = (result or "").strip()
+            if raw_text.lower().startswith(("error:", "api request failed:", "request timed out", "failed to generate")):
+                st.session_state.cover_letter = ""
+                st.error(f"Generation failed: {raw_text}")
+            else:
+                st.session_state.cover_letter = raw_text
+                st.session_state.generated_title = job_title.strip()
+                st.session_state.provider_used = "Legacy"
+                st.session_state.is_demo_output = False
 
 st.markdown(
     "<p class='ink-nb'><span>•</span> N.B. Review the cover letter output and regenerate if any errors occurred "
