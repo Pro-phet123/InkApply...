@@ -1,7 +1,7 @@
 # hf_inference.py
 import os
 import time
-from typing import Dict, Any, List
+from typing import Any, Dict, List
 import requests
 
 HF_API_URL = os.getenv("HF_API_URL", "https://router.huggingface.co/v1/chat/completions")
@@ -9,7 +9,8 @@ HF_MODEL_ID = os.getenv("HF_MODEL_ID", "meta-llama/Llama-3.1-8B-Instruct")
 
 SYSTEM_PROMPT = (
     "You are a professional career assistant that writes clear, "
-    "concise, tailored cover letters based on a resume and job description."
+    "concise, tailored cover letters based strictly on the provided resume "
+    "and job description."
 )
 
 DEMO_COVER_LETTER = (
@@ -55,7 +56,7 @@ def _post_chat_completions(
                 raise RuntimeError(f"HTTP {resp.status_code} ({url}): {detail}")
             resp.raise_for_status()
             data = resp.json()
-            return data["choices"][0]["message"]["content"].strip()
+            return (data["choices"][0]["message"]["content"] or "").strip()
 
         except requests.exceptions.Timeout as e:
             last_err = e
@@ -80,36 +81,45 @@ def _post_chat_completions(
 
 def query_llama3(prompt: str, retries: int = 2) -> Dict[str, Any]:
     """
-    Returns a structured dict:
-      { "ok": bool, "content": str, "provider": str, "is_demo": bool, "error": str }
+    Returns:
+      {"ok": bool, "content": str, "provider": str, "is_demo": bool, "error": str}
     """
-    hf_token = os.getenv("HF_TOKEN") or os.getenv("HUGGINGFACEHUB_API_TOKEN")
-    fallback_url = os.getenv("FALLBACK_API_URL")
-    fallback_key = os.getenv("FALLBACK_API_KEY")
-    fallback_model = os.getenv("FALLBACK_MODEL_ID")
-    demo_mode = os.getenv("INKAPPLY_DEMO_MODE", "").lower() in ("1", "true", "yes")
+    hf_token = (os.getenv("HF_TOKEN") or os.getenv("HUGGINGFACEHUB_API_TOKEN") or "").strip()
+    fallback_url = (os.getenv("FALLBACK_API_URL") or "").strip()
+    fallback_key = (os.getenv("FALLBACK_API_KEY") or "").strip()
+    fallback_model = (os.getenv("FALLBACK_MODEL_ID") or "").strip()
+    demo_mode = (os.getenv("INKAPPLY_DEMO_MODE") or "").strip().lower() in ("1", "true", "yes")
 
     errors: List[str] = []
 
-    # 1) Primary: Hugging Face Router
     if hf_token:
         try:
             text = _post_chat_completions(HF_API_URL, hf_token, HF_MODEL_ID, prompt, retries=retries)
-            return {"ok": True, "content": text, "provider": f"Hugging Face ({HF_MODEL_ID})", "is_demo": False, "error": ""}
+            return {
+                "ok": True,
+                "content": text,
+                "provider": f"Hugging Face ({HF_MODEL_ID})",
+                "is_demo": False,
+                "error": "",
+            }
         except Exception as e:
             errors.append(f"HF failed: {e}")
     else:
         errors.append("HF_TOKEN not set.")
 
-    # 2) Secondary: Optional OpenAI-compatible fallback
     if fallback_url and fallback_key and fallback_model:
         try:
             text = _post_chat_completions(fallback_url, fallback_key, fallback_model, prompt, retries=retries)
-            return {"ok": True, "content": text, "provider": f"Fallback ({fallback_model})", "is_demo": False, "error": ""}
+            return {
+                "ok": True,
+                "content": text,
+                "provider": f"Fallback ({fallback_model})",
+                "is_demo": False,
+                "error": "",
+            }
         except Exception as e:
             errors.append(f"Fallback failed: {e}")
 
-    # 3) Demo fallback (keeps reviewer experience intact when billing is paused)
     if demo_mode:
         return {
             "ok": True,
